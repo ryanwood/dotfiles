@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""memhealth: is this machine's memory healthy, can I start another session,
+and what's running that nobody is using?
+
+Read-only. It never stops anything; it prints the command for you to run.
+
+  memhealth            one report
+  memhealth -w [SECS]  refresh every SECS seconds (default 10) until Ctrl-C
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import socket
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+HOME = os.path.expanduser("~")
+PASEO_HOME = os.environ.get("PASEO_HOME", os.path.join(HOME, ".paseo"))
+CLAUDE_PROJECTS = os.path.join(HOME, ".claude", "projects")
+TZ = ZoneInfo("America/New_York")
+
+# Memory kept free for spikes: a spec run with headless Chrome, bundle install,
+# an asset build. A new session only "fits" if this much is still left after it.
+RESERVE_MB = 1536
+SESSION_FLOOR_MB = 300   # a fresh Claude session grows to about this
+DEV_STACK_FLOOR_MB = 950  # puma + sidekiq + esbuild + 2 postcss watchers, as measured
+
+DEV_RE = re.compile(
+    r"\b(puma|sidekiq|esbuild|postcss|tailwindcss|webpack|vite|foreman|"
+    r"yarn\.js build|rails (?:s|server)|chrome|chromium)\b")
+
+PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
+CLK_TCK = os.sysconf("SC_CLK_TCK")
+
+
+# ---------------------------------------------------------------- helpers
+
+def color_on():
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def paint(text, code):
+    return f"\033[{code}m{text}\033[0m" if color_on() else text
+
+
+def bold(t): return paint(t, "1")
+def dim(t): return paint(t, "2")
+def red(t): return paint(t, "31;1")
+def yellow(t): return paint(t, "33;1")
+def green(t): return paint(t, "32;1")
+
+
+def mb(n):
+    return f"{n / 1024:.1f} GB" if n >= 1024 else f"{n:.0f} MB"
+
+
+def dur(seconds):
+    s = int(max(seconds, 0))
+    if s < 60:
+        return f"{s}s"
+    m, h, d = s // 60, s // 3600, s // 86400
+    if s < 3600:
+        return f"{m}m"
+    if s < 86400:
+        return f"{h}h{(s % 3600) // 60:02d}m"
+    return f"{d}d{(s % 86400) // 3600}h"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def parse_iso(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- system
+
+def meminfo():
+    out = {}
+    for line in read("/proc/meminfo").splitlines():
+        key, val = line.split(":", 1)
+        out[key] = int(val.split()[0]) / 1024  # MB
+    return out
+
+
+def swap_counters():
+    vals = {}
+    for line in read("/proc/vmstat").splitlines():
+        k, v = line.split()
+        if k in ("pswpin", "pswpout"):
+            vals[k] = int(v)
+    return vals
+
+
+def pressure():
+    out = {}
+    text = read("/proc/pressure/memory") or ""
+    for line in text.splitlines():
+        kind, *fields = line.split()
+        out[kind] = {k: float(v) for k, v in (f.split("=") for f in fields)}
+    return out
+
+
+# ---------------------------------------------------------------- processes
+
+class Proc:
+    __slots__ = ("pid", "ppid", "comm", "args", "argv0", "start", "mem",
+                 "cwd", "cwd_deleted", "children")
+
+
+def boot_time():
+    for line in read("/proc/stat").splitlines():
+        if line.startswith("btime"):
+            return int(line.split()[1])
+    return 0
+
+
+def proc_mem_mb(pid):
+    """PSS where we can read it (our own processes): shared pages split fairly,
+    so sums don't double count. Otherwise private resident memory only."""
+    rollup = read(f"/proc/{pid}/smaps_rollup")
+    if rollup:
+        m = re.search(r"^Pss:\s+(\d+) kB", rollup, re.M)
+        if m:
+            return int(m.group(1)) / 1024
+    statm = read(f"/proc/{pid}/statm")
+    if statm:
+        f = statm.split()
+        return max(int(f[1]) - int(f[2]), 0) * PAGE_KB / 1024
+    return 0.0
+
+
+def processes():
+    btime = boot_time()
+    me = os.getpid()
+    procs = {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == me:
+            continue
+        pid = int(d)
+        stat = read(f"/proc/{pid}/stat")
+        raw = read(f"/proc/{pid}/cmdline")
+        if not stat or not raw:
+            continue  # gone, or a kernel thread
+        rpar = stat.rindex(")")
+        fields = stat[rpar + 2:].split()
+        p = Proc()
+        p.pid = pid
+        p.comm = stat[stat.index("(") + 1:rpar]
+        p.ppid = int(fields[1])
+        p.start = btime + int(fields[19]) / CLK_TCK
+        argv = raw.rstrip("\0").split("\0")
+        p.argv0 = os.path.basename(argv[0])
+        p.args = " ".join(argv)
+        p.mem = proc_mem_mb(pid)
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = None
+        p.cwd_deleted = bool(cwd and cwd.endswith(" (deleted)"))
+        p.cwd = cwd[:-len(" (deleted)")] if p.cwd_deleted else cwd
+        p.children = []
+        procs[pid] = p
+    for p in procs.values():
+        if p.ppid in procs:
+            procs[p.ppid].children.append(p)
+    return procs
+
+
+def descendants(p):
+    stack, out = list(p.children), []
+    while stack:
+        c = stack.pop()
+        out.append(c)
+        stack.extend(c.children)
+    return out
+
+
+def ancestors(p, procs):
+    seen = set()
+    while p.ppid in procs and p.ppid not in seen:
+        seen.add(p.ppid)
+        p = procs[p.ppid]
+        yield p
+
+
+_root_cache = {}
+
+
+def worktree_root(path):
+    if not path:
+        return None
+    if path in _root_cache:
+        return _root_cache[path]
+    d = path
+    while d not in ("/", ""):
+        if os.path.exists(os.path.join(d, ".git")):
+            break
+        d = os.path.dirname(d)
+    root = d if d not in ("/", "", HOME) else None
+    _root_cache[path] = root
+    return root
+
+
+def place_label(p):
+    """Short name for where a process runs: its worktree folder."""
+    if not p.cwd:
+        return "?"
+    if p.cwd_deleted:
+        name = re.sub(r"-\d{6,}$", "", os.path.basename(p.cwd))
+        return f"{name} (deleted)"
+    root = worktree_root(p.cwd)
+    return os.path.basename(root) if root else p.cwd.replace(HOME, "~")
+
+
+def is_claude(p):
+    return p.comm == "claude" or p.argv0 == "claude"
+
+
+def dev_kind(p):
+    m = DEV_RE.search(p.args)
+    if not m:
+        return None
+    word = m.group(1)
+    if word.startswith("yarn"):
+        return "yarn"
+    if word.startswith("rails"):
+        return "rails"
+    if word == "chromium":
+        return "chrome"
+    return word
+
+
+# ---------------------------------------------------------------- Paseo / Claude
+
+def paseo_agents():
+    agents = {}
+    for path in glob.glob(os.path.join(PASEO_HOME, "agents", "*", "*.json")):
+        try:
+            with open(path) as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if "id" in rec:
+            agents[rec["id"]] = rec
+    return agents
+
+
+def transcript_mtime(p):
+    """Last time a terminal (non-Paseo) Claude session wrote to its transcript."""
+    if not p.cwd:
+        return None
+    folder = os.path.join(CLAUDE_PROJECTS, re.sub(r"[^A-Za-z0-9]", "-", p.cwd))
+    m = re.search(r"--(?:resume|session-id)[= ]([0-9a-f-]{36})", p.args)
+    files = ([os.path.join(folder, m.group(1) + ".jsonl")] if m
+             else glob.glob(os.path.join(folder, "*.jsonl")))
+    times = [os.path.getmtime(f) for f in files if os.path.exists(f)]
+    return max(times) if times else None
+
+
+def paseo_script_name(root, port):
+    """Name of the Paseo workspace script serving this worktree, if any."""
+    try:
+        out = subprocess.run(
+            ["paseo", "script", "ls", "--cwd", root, "--json"],
+            capture_output=True, text=True, timeout=8).stdout
+        for s in json.loads(out):
+            if s.get("lifecycle") == "running" and (not port or s.get("port") == port):
+                return s.get("scriptName")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+# ---------------------------------------------------------------- analysis
+
+def analyse(sample_secs, idle_hours):
+    now = time.time()
+    before = swap_counters()
+    time.sleep(sample_secs)
+    after = swap_counters()
+    swap_in = (after["pswpin"] - before["pswpin"]) * PAGE_KB / 1024 / sample_secs
+    swap_out = (after["pswpout"] - before["pswpout"]) * PAGE_KB / 1024 / sample_secs
+
+    mi = meminfo()
+    psi = pressure()
+    load1, load5, load15 = os.getloadavg()
+    procs = processes()
+    agents = paseo_agents()
+    taken = set()
+
+    # Dev stacks: each foreman and everything under it.
+    stacks = []
+    for p in procs.values():
+        if p.comm.startswith("foreman") or p.args.startswith("foreman:"):
+            if any(a.comm.startswith("foreman") for a in ancestors(p, procs)):
+                continue
+            members = [p] + descendants(p)
+            taken.update(m.pid for m in members)
+            port = None
+            for m in members:
+                pm = re.search(r"tcp://[^:]+:(\d+)", m.args)
+                if pm:
+                    port = int(pm.group(1))
+            kinds = Counter(k for k in (dev_kind(m) for m in members) if k)
+            stacks.append(dict(
+                pid=p.pid, root=worktree_root(p.cwd), place=place_label(p),
+                mem=sum(m.mem for m in members), up=now - p.start, port=port,
+                kinds=kinds, deleted=p.cwd_deleted,
+                paseo=any("terminal-worker" in a.args for a in ancestors(p, procs))))
+
+    # Claude sessions: the process plus whatever it is running (tests, shells).
+    sessions = []
+    for p in procs.values():
+        if p.pid in taken or not is_claude(p):
+            continue
+        if any(is_claude(a) for a in ancestors(p, procs)):
+            continue
+        members = [p] + [d for d in descendants(p) if d.pid not in taken]
+        taken.update(m.pid for m in members)
+        m = re.search(r"callerAgentId=([0-9a-f-]{36})", p.args)
+        rec = agents.get(m.group(1)) if m else None
+        if rec:
+            last = parse_iso(rec.get("lastActivityAt") or rec.get("updatedAt"))
+            status = rec.get("lastStatus") or "?"
+            title = rec.get("title") or "(untitled)"
+        else:
+            last = transcript_mtime(p)
+            status = "terminal"
+            title = "terminal session"
+        sessions.append(dict(
+            pid=p.pid, place=place_label(p), root=worktree_root(p.cwd),
+            mem=sum(x.mem for x in members), up=now - p.start,
+            idle=(now - last) if last else None, status=status, title=title,
+            agent=rec, children_mem=sum(x.mem for x in members[1:]),
+            deleted=p.cwd_deleted))
+
+    # Dev processes outside any foreman or session (stray watchers, browsers).
+    strays = defaultdict(list)
+    for p in procs.values():
+        if p.pid in taken:
+            continue
+        kind = dev_kind(p)
+        if kind:
+            # Count a wrapper and its child once, under the outermost one.
+            top = p
+            for a in ancestors(p, procs):
+                if a.pid in taken or not dev_kind(a):
+                    break
+                top = a
+            strays[top.pid].append(p)
+    stray_groups = []
+    for top_pid, members in strays.items():
+        top = procs[top_pid]
+        allm = {m.pid: m for m in members}
+        for d in descendants(top):
+            if d.pid not in taken:
+                allm[d.pid] = d
+        taken.update(allm)
+        stray_groups.append(dict(
+            pids=sorted(allm), place=place_label(top),
+            mem=sum(m.mem for m in allm.values()), up=now - top.start,
+            kinds=Counter(k for k in (dev_kind(m) for m in allm.values()) if k),
+            orphan=top.ppid == 1, deleted=top.cwd_deleted,
+            root=worktree_root(top.cwd)))
+
+    # Everything else, grouped by service.
+    services = Counter()
+    for p in procs.values():
+        if p.pid in taken:
+            continue
+        a = p.args.lower()
+        if "paseo" in a or p.comm.lower().startswith("paseo"):
+            name = "Paseo"
+        elif p.comm.startswith("postgres"):
+            name = "Postgres"
+        elif p.comm.startswith("redis"):
+            name = "Redis"
+        elif p.comm == "herdr" or p.argv0 == "herdr":
+            name = "herdr"
+        elif p.comm.startswith(("sshd", "bash", "fish", "zsh", "tmux", "sh")):
+            name = "shells/ssh"
+        else:
+            name = "system"
+        services[name] += p.mem
+
+    return dict(now=now, mi=mi, psi=psi, swap_in=swap_in, swap_out=swap_out,
+                load=(load1, load5, load15), ncpu=os.cpu_count() or 1,
+                stacks=stacks, sessions=sessions, strays=stray_groups,
+                services=services, agents=agents, idle_hours=idle_hours)
+
+
+def recommendations(r):
+    """Each: (mem_mb, certainty, what, why, command)."""
+    recs = []
+    idle_limit = r["idle_hours"] * 3600
+    live_roots = {s["root"] for s in r["sessions"] if s["root"]}
+    session_by_root = {}
+    for s in r["sessions"]:
+        if s["root"]:
+            prev = session_by_root.get(s["root"])
+            if not prev or (s["idle"] or 0) < (prev["idle"] or 0):
+                session_by_root[s["root"]] = s
+
+    for g in r["strays"]:
+        kinds = ", ".join(g["kinds"])
+        cmd = "kill " + " ".join(map(str, g["pids"]))
+        if g["deleted"]:
+            recs.append((g["mem"], "safe", f"{kinds} in {g['place']}",
+                         f"its worktree was removed; it has run {dur(g['up'])} for nothing", cmd))
+        elif g["orphan"] and g["up"] > 1800:
+            recs.append((g["mem"], "safe", f"{kinds} in {g['place']}",
+                         f"left behind by a dev server that stopped; up {dur(g['up'])}", cmd))
+        elif g["root"] not in live_roots and g["up"] > 3600:
+            recs.append((g["mem"], "likely", f"{kinds} in {g['place']}",
+                         f"no Claude session works in that worktree; up {dur(g['up'])}", cmd))
+
+    for st in r["stacks"]:
+        if st["paseo"] and st["root"]:
+            name = paseo_script_name(st["root"], st["port"]) or "web"
+            cmd = f"paseo script stop {name} --cwd {st['root'].replace(HOME, '~')}"
+        else:
+            cmd = f"kill {st['pid']}"
+        what = f"dev server in {st['place']}" + (f" (port {st['port']})" if st["port"] else "")
+        owner = session_by_root.get(st["root"])
+        if st["deleted"]:
+            recs.append((st["mem"], "safe", what, "its worktree was removed", f"kill {st['pid']}"))
+        elif not owner and st["up"] > 1800:
+            recs.append((st["mem"], "likely", what,
+                         f"no Claude session works in that worktree; up {dur(st['up'])}", cmd))
+        elif owner and owner["idle"] and owner["idle"] > 3600 and owner["status"] != "running":
+            recs.append((st["mem"], "check", what,
+                         f"its session has been idle {dur(owner['idle'])}; stop it "
+                         f"unless you're still clicking around in it", cmd))
+
+    for s in r["sessions"]:
+        rec = s["agent"]
+        if rec and rec.get("archivedAt"):
+            recs.append((s["mem"], "safe", f"session “{s['title'][:50]}”",
+                         "archived in Paseo but its process is still running",
+                         f"kill {s['pid']}"))
+            continue
+        if s["deleted"]:
+            recs.append((s["mem"], "likely", f"session in {s['place']}",
+                         "its worktree was removed", f"kill {s['pid']}"))
+            continue
+        if s["status"] == "running" or s["idle"] is None or s["idle"] < idle_limit:
+            continue
+        why = f"idle {dur(s['idle'])}"
+        if rec:
+            if rec.get("requiresAttention"):
+                why += "; it has a result you may not have read"
+            kids = [a for a in r["agents"].values()
+                    if not a.get("archivedAt")
+                    and (a.get("labels") or {}).get("paseo.parent-agent-id") == rec["id"]]
+            if kids:
+                why += f"; archiving also archives its {len(kids)} subagent(s)"
+            cmd = f"paseo archive {rec['id'][:7]}"
+        else:
+            cmd = f"exit it in its terminal (pid {s['pid']})"
+        recs.append((s["mem"], "check", f"session “{s['title'][:50]}” in {s['place']}",
+                     why, cmd))
+
+    order = {"safe": 0, "likely": 1, "check": 2}
+    return sorted(recs, key=lambda x: (order[x[1]], -x[0]))
+
+
+# ---------------------------------------------------------------- report
+
+def verdict(r):
+    avail = r["mi"]["MemAvailable"]
+    some60 = r["psi"].get("some", {}).get("avg60", 0)
+    full10 = r["psi"].get("full", {}).get("avg10", 0)
+    if avail < 600 or full10 > 10 or r["swap_in"] > 2:
+        return "CRITICAL", red
+    if avail < RESERVE_MB or some60 > 10 or r["swap_in"] > 0.2:
+        return "TIGHT", yellow
+    return "OK", green
+
+
+def report(r):
+    mi = r["mi"]
+    out = []
+    host = socket.gethostname()
+    when = datetime.fromtimestamp(r["now"], timezone.utc).astimezone(TZ)
+    level, paint_level = verdict(r)
+    avail, total = mi["MemAvailable"], mi["MemTotal"]
+
+    sess_mems = [s["mem"] - s["children_mem"] for s in r["sessions"]]
+    per_session = max(statistics.median(sess_mems) if sess_mems else 0, SESSION_FLOOR_MB)
+    stack_mems = [s["mem"] for s in r["stacks"]]
+    per_stack = max(statistics.median(stack_mems) if stack_mems else 0, DEV_STACK_FLOOR_MB)
+    spare = avail - RESERVE_MB
+
+    def fits(extra_stacks):
+        return int((spare - extra_stacks * per_stack) // per_session)
+
+    def sessions(n):
+        return f"{n} more session{'s' if n != 1 else ''}"
+
+    out.append(f"{bold(host)} memory: {paint_level(level)}   "
+               + dim(when.strftime("%-I:%M:%S %p %Z")))
+    if fits(0) <= 0:
+        out.append("  " + bold("Don't start another session yet") + " — free something below first.")
+    else:
+        running = len(r["stacks"])
+        now_note = ("with no dev server running" if running == 0 else
+                    "with the dev server running now" if running == 1 else
+                    f"with the {running} dev servers running now")
+        out.append("  " + bold(f"Room for about {sessions(fits(0))}") + f" {now_note}.")
+        for extra in (1, 2):
+            n = fits(extra)
+            label = "another dev server" if extra == 1 else "two more dev servers"
+            if n < 0:
+                out.append(f"  Not enough room for {label} without stopping something.")
+                break
+            out.append(f"  Start {label} and there's room for {sessions(n)}.")
+    out.append(dim(f"  (each session ~{mb(per_session)}, dev server ~{mb(per_stack)}, "
+                   f"keeping {mb(RESERVE_MB)} spare for test runs and builds)"))
+    out.append("")
+
+    # What the numbers mean.
+    out.append(bold("Health"))
+    out.append(f"  Available   {mb(avail)} of {mb(total)}" + dim(
+        "   the number that matters: memory the kernel can hand out now"))
+    swap_used = mi["SwapTotal"] - mi["SwapFree"]
+    if r["swap_in"] > 0.2:
+        swap_note = red(f"actively swapping {r['swap_in']:.1f} MB/s in — things will feel slow")
+    elif r["swap_out"] > 0.5:
+        swap_note = yellow(f"pushing {r['swap_out']:.1f} MB/s out to swap — memory is getting tight")
+    elif swap_used > 1:
+        swap_note = dim("parked, nothing moving — harmless")
+    else:
+        swap_note = dim("unused")
+    out.append(f"  Swap        {mb(swap_used)} {swap_note}")
+    some60 = r["psi"].get("some", {}).get("avg60")
+    if some60 is not None:
+        if some60 < 1:
+            note = dim("none — nothing is waiting on memory")
+        elif some60 < 10:
+            note = dim(f"brief stalls ({some60:.0f}% of the last minute) — normal on a slow disk")
+        else:
+            note = red(f"{some60:.0f}% of the last minute something waited on memory")
+        out.append(f"  Pressure    {note}")
+    l1, l5, _ = r["load"]
+    n = r["ncpu"]
+    cpu_note = (dim("fine") if l5 < n * 0.8 else
+                yellow("busy") if l5 < n * 1.5 else red("overloaded — sessions will be slow"))
+    out.append(f"  CPU         load {l1:.1f} (5 min {l5:.1f}) on {n} threads — {cpu_note}")
+    out.append("")
+
+    # Where it goes.
+    out.append(bold("Where the memory goes"))
+    tot_s = sum(s["mem"] for s in r["sessions"])
+    out.append(f"  Claude sessions  {len(r['sessions'])}   {mb(tot_s)}")
+    for s in sorted(r["sessions"], key=lambda s: -s["mem"]):
+        if s["status"] == "running":
+            state = green(f"{'working':<11}")
+        elif s["idle"] is None:
+            state = f"{'idle ?':<11}"
+        else:
+            state = f"{'idle ' + dur(s['idle']):<11}"
+        extra = dim(f" (+{mb(s['children_mem'])} in commands it's running)") if s["children_mem"] >= 50 else ""
+        out.append(f"    {mb(s['mem']):>7}  {state}  "
+                   f"{s['place'][:24]:<24}  {dim(s['title'][:44])}{extra}")
+    if r["stacks"] or r["strays"]:
+        tot_d = sum(s["mem"] for s in r["stacks"]) + sum(g["mem"] for g in r["strays"])
+        out.append(f"  Dev servers      {len(r['stacks'])}   {mb(tot_d)}")
+        for st in r["stacks"]:
+            kinds = ", ".join(k for k in st["kinds"] if k not in ("yarn", "foreman"))
+            port = f":{st['port']}" if st["port"] else ""
+            out.append(f"    {mb(st['mem']):>7}  up {dur(st['up']):<8}  {st['place'][:24]:<24}  "
+                       + dim(f"{kinds} {port}"))
+        for g in r["strays"]:
+            out.append(f"    {mb(g['mem']):>7}  up {dur(g['up']):<8}  {g['place'][:24]:<24}  "
+                       + dim(", ".join(g["kinds"]) + " (stray)"))
+    svc = ", ".join(f"{k} {mb(v)}" for k, v in r["services"].most_common() if v >= 5)
+    out.append(f"  Everything else  {mb(sum(r['services'].values()))}   " + dim(svc))
+    cache = mi.get("Cached", 0) + mi.get("Buffers", 0)
+    out.append(dim(f"  (plus {mb(cache)} of disk cache, which the kernel gives back on demand)"))
+    out.append("")
+
+    # What to do.
+    recs = recommendations(r)
+    out.append(bold("What you could stop"))
+    if not recs:
+        out.append("  Nothing looks unused.")
+    tags = {"safe": green("safe   "), "likely": yellow("likely "), "check": dim("if done")}
+    for mem_mb, certainty, what, why, cmd in recs:
+        out.append(f"  {tags[certainty]} {mb(mem_mb):>7}  {what}")
+        out.append(f"                    {dim(why)}")
+        out.append(f"                    {cmd}")
+    if recs:
+        freeable = sum(x[0] for x in recs)
+        out.append(dim(f"  safe = nothing uses it; likely = no session claims it; "
+                       f"if done = only if you've finished with it. Up to {mb(freeable)} in all."))
+    return "\n".join(out)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("-w", "--watch", nargs="?", const=10, type=float, metavar="SECS",
+                    help="refresh every SECS seconds (default 10)")
+    ap.add_argument("--idle-hours", type=float, default=2,
+                    help="suggest closing sessions idle this long (default 2)")
+    args = ap.parse_args()
+    try:
+        while True:
+            text = report(analyse(1.0, args.idle_hours))
+            if args.watch:
+                sys.stdout.write("\033[H\033[2J" + text + "\n" + dim(
+                    f"\nRefreshing every {args.watch:g}s — Ctrl-C to quit") + "\n")
+                sys.stdout.flush()
+                time.sleep(max(args.watch - 1, 0))
+            else:
+                print(text)
+                break
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

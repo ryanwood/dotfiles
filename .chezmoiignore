@@ -11,4 +11,5 @@ Library
 .bash_prompt
 .config/mise
 .config/systemd
+.local/bin/memhealth
 {{- end }}
