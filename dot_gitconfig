@@ -1,6 +1,3 @@
-[user]
-	name = Ryan Wood
-	email = ryan@moonclerk.com
 [color]
   ui = auto
 [alias]
@@ -14,12 +11,8 @@
 [core]
 	editor = nvim
 	excludesfile = ~/.gitignore
-[github]
-	user = ryanwood
 [push]
   default = current
-[heroku]
-	account = ryanwood
 [format]
 	pretty = format:%C(yellow)%h%Creset -%C(red)%d%Creset %s %Cgreen(%ar) %C(bold blue)<%an>%Creset
 [diff]
@@ -42,3 +35,5 @@
 	helper = !gh auth git-credential
 [credential "https://git.heroku.com"]
 	helper = !heroku git:credentials
+[include]
+	path = ~/.gitconfig.local
