@@ -1,0 +1,9 @@
+#!/bin/sh
+# Sets only Claude Code's status line. The rest of ~/.claude/settings.json
+# is per-machine and private, so chezmoi passes it through untouched.
+# The status line itself is claude-powerline, configured in
+# ~/.config/claude-powerline/config.json and installed by
+# run_onchange_install-claude-powerline.sh.
+current=$(cat)
+[ -n "$current" ] || current='{}'
+printf '%s\n' "$current" | jq '.statusLine = {"type": "command", "command": "claude-powerline"}'

@@ -1,0 +1,40 @@
+{
+  "theme": "tokyo-night",
+  "display": {
+    "style": "powerline",
+    "lines": [
+      {
+        "segments": {
+          "directory": {
+            "enabled": true,
+            "style": "full"
+          },
+          "git": {
+            "enabled": true
+          },
+          "model": {
+            "enabled": true
+          }
+        }
+      },
+      {
+        "segments": {
+          "context": {
+            "enabled": true,
+            "displayStyle": "blocks",
+            "percentageMode": "used",
+            "autocompactBuffer": 633000
+          },
+          "block": {
+            "enabled": true,
+            "displayStyle": "blocks"
+          },
+          "weekly": {
+            "enabled": true,
+            "displayStyle": "text"
+          }
+        }
+      }
+    ]
+  }
+}
