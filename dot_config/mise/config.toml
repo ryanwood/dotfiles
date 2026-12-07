@@ -1,3 +1,4 @@
 [tools]
 fzf = "latest"
+glow = "latest"
 worktrunk = "latest"
