@@ -34,3 +34,5 @@ fish_add_path --path --move ~/.local/bin
 #     set -e PATH[$index]
 # end
 # set -p PATH $git_safe
+
+set -gx PATH /Users/ryanwood/.stripe/bin $PATH
