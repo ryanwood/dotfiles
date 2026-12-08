@@ -23,7 +23,9 @@
             "enabled": true,
             "displayStyle": "blocks",
             "percentageMode": "used",
-            "autocompactBuffer": 633000
+            "autocompactBuffer": 633000,
+            "warningThreshold": 100,
+            "criticalThreshold": 100
           },
           "block": {
             "enabled": true,
