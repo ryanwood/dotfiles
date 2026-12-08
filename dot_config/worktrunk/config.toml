@@ -1,3 +1,4 @@
+skip-shell-integration-prompt = true
 # Worktrunk user config. Worktree paths, merge detection and branch deletion
 # are worktrunk defaults; only hooks live here. They apply to every repo, and
 # everything repo-specific comes from template variables ({{ repo }},
