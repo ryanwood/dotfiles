@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts Claude Code with superpowers loaded for this session only.
+plugin_dir=$(jq -er '.plugins["superpowers@claude-plugins-official"][0].installPath' "$HOME/.claude/plugins/installed_plugins.json")
+if [ ! -d "$plugin_dir" ]; then
+  echo "claude-superpowers: superpowers isn't installed" >&2
+  exit 1
+fi
+export SUPERPOWERS_DISABLE_TELEMETRY=1
+exec claude --plugin-dir "$plugin_dir" "$@"
