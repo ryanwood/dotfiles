@@ -2,3 +2,7 @@
 fzf = "latest"
 glow = "latest"
 worktrunk = "latest"
+# zsh setup (see ~/.config/zsh); on the Mac these come from Homebrew
+starship = "latest"
+zoxide = "latest"
+eza = "latest"

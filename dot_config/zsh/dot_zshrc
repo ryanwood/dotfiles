@@ -1,0 +1,40 @@
+# ~/.config/zsh/.zshrc: interactive shells only.
+# Everything else is a plain file sourced from here, in this order.
+
+_have() { (( $+commands[$1] )) }
+
+# --- options ---------------------------------------------------------------
+setopt interactive_comments   # lets pasted snippets with "# comments" run
+setopt auto_cd no_beep
+
+# --- history (kept in XDG state, outside this config dir) -------------------
+HISTFILE="$XDG_STATE_HOME/zsh/history"
+HISTSIZE=100000
+SAVEHIST=100000
+mkdir -p "${HISTFILE:h}"
+# One-time carry-over of the old history file
+[[ -f $HISTFILE || ! -f $HOME/.zsh_history ]] || cp "$HOME/.zsh_history" "$HISTFILE"
+setopt share_history hist_ignore_dups hist_ignore_space hist_reduce_blanks hist_find_no_dups
+
+# --- completion -------------------------------------------------------------
+[[ -d /opt/homebrew/share/zsh/site-functions ]] &&
+  fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
+mkdir -p "$XDG_CACHE_HOME/zsh"
+autoload -Uz compinit && compinit -d "$XDG_CACHE_HOME/zsh/zcompdump"
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
+zstyle ':completion:*' menu select
+
+# --- keys -------------------------------------------------------------------
+bindkey -e
+# Up/down arrows search history by what you've already typed (like fish)
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search '^[OB' down-line-or-beginning-search
+
+# --- the rest ---------------------------------------------------------------
+source "$ZDOTDIR/aliases.zsh"
+source "$ZDOTDIR/functions.zsh"
+source "$ZDOTDIR/tools.zsh"
+source "$ZDOTDIR/plugins.zsh"   # keep last: syntax highlighting must load after everything else

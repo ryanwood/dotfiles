@@ -1,0 +1,13 @@
+# ~/.zshenv: zsh bootstrap. Read by EVERY zsh, interactive or not, before any
+# other startup file. It only points zsh at ~/.config/zsh and sets up PATH, so
+# non-interactive shells (ssh commands, agent-spawned shells) find their tools.
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+
+export ZDOTDIR="$XDG_CONFIG_HOME/zsh"
+
+export EDITOR=nvim
+
+[[ -r $ZDOTDIR/path.zsh ]] && source "$ZDOTDIR/path.zsh"

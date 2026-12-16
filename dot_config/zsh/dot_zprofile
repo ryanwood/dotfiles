@@ -1,0 +1,7 @@
+# Login shells only. Runs after macOS's /etc/zprofile (path_helper).
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
+
+# Put our PATH order back on top after path_helper and brew shellenv.
+source "$ZDOTDIR/path.zsh"
