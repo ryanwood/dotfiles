@@ -34,7 +34,7 @@ starship_theme() {
 }
 
 if _have starship; then
-  export STARSHIP_THEME="${STARSHIP_THEME:-catppuccin}"
+  export STARSHIP_THEME="${STARSHIP_THEME:-pure}"
   export STARSHIP_CONFIG="$XDG_CONFIG_HOME/starship/$STARSHIP_THEME.toml"
   eval "$(starship init zsh)"
 fi
