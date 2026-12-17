@@ -21,7 +21,7 @@ $kotlin\
 $haskell\
 $python\
 [](fg:green bg:sapphire)\
-$conda\
+$ruby\
 [](fg:sapphire bg:lavender)\
 $time\
 [ ](fg:lavender)\
@@ -145,6 +145,11 @@ format = '[[ $symbol( $version) ](fg:crust bg:green)]($style)'
 symbol = ""
 style = "bg:green"
 format = '[[ $symbol( $version)(\(#$virtualenv\)) ](fg:crust bg:green)]($style)'
+
+[ruby]
+symbol = ""
+style = "bg:green"
+format = '[[ $symbol( $version) ](fg:crust bg:sapphire)]($style)'
 
 [docker_context]
 symbol = ""
