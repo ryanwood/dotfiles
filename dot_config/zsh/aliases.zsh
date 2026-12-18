@@ -3,9 +3,9 @@
 
 # ls: eza when installed (same behavior on macOS and Linux), plain ls otherwise
 if (( $+commands[eza] )); then
-  alias ls='eza -F --group-directories-first'
-  alias l='eza -lah --group-directories-first'
-  alias ll='eza -l --group-directories-first'
+  alias ls='eza -F --icons=always --group-directories-first'
+  alias l='eza -lah --icons=always --group-directories-first'
+  alias ll='eza -l --icons=always --group-directories-first'
   alias tree='eza --tree --icons'
 elif [[ $OSTYPE == darwin* ]]; then
   alias ls='ls -GF'
