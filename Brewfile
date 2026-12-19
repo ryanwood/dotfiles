@@ -15,6 +15,10 @@ brew "ripgrep"
 brew "fd"
 brew "tree-sitter-cli"
 
+# Git (dot_gitconfig signs in to GitHub through gh)
+brew "gh"
+brew "lazygit"
+
 # Everyday tools
 brew "glow"
 brew "worktrunk"
