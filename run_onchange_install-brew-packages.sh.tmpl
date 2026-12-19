@@ -1,0 +1,15 @@
+{{- if eq .chezmoi.os "darwin" -}}
+#!/bin/sh
+# Installs what the Brewfile lists. chezmoi reruns this when the hash changes:
+# Brewfile sha256: {{ include "Brewfile" | sha256sum }}
+for brew in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+  [ -x "$brew" ] && break
+done
+if [ ! -x "$brew" ]; then
+  # Fail rather than exit 0, so chezmoi tries again on the next apply.
+  echo "brew packages: Homebrew not found; install it from https://brew.sh, then run chezmoi apply" >&2
+  exit 1
+fi
+# --no-upgrade: only add what's missing, leave installed versions alone.
+exec "$brew" bundle install --no-upgrade --file={{ joinPath .chezmoi.sourceDir "Brewfile" | quote }}
+{{- end }}

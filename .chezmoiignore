@@ -1,3 +1,5 @@
+# Read by run_onchange_install-brew-packages.sh.tmpl, not copied to ~
+Brewfile
 {{- if eq .chezmoi.os "linux" }}
 .config/fish
 .config/kitty
