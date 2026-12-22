@@ -1,7 +1,7 @@
 {
   "theme": "tokyo-night",
   "display": {
-    "style": "minimal",
+    "style": "powerline",
     "charset": "unicode",
     "colorCompatibility": "auto",
     "autoWrap": true,
@@ -17,93 +17,10 @@
             "enabled": true
           },
           "model": {
-            "enabled": false
-          },
-          "thinking": {
-            "enabled": false,
-            "showEnabled": false,
-            "showEffort": true
-          },
-          "context": {
-            "enabled": false,
-            "showPercentageOnly": true,
-            "displayStyle": "text",
-            "autocompactBuffer": 33000,
-            "percentageMode": "remaining"
-          },
-          "session": {
-            "enabled": false,
-            "type": "tokens",
-            "costSource": "calculated",
-            "showUnits": true
-          },
-          "today": {
-            "enabled": false,
-            "type": "cost",
-            "showUnits": true
-          },
-          "month": {
-            "enabled": false,
-            "type": "cost",
-            "showUnits": true
-          },
-          "block": {
-            "enabled": false,
-            "type": "tokens",
-            "burnType": "cost",
-            "displayStyle": "text",
-            "showPace": false
-          },
-          "weekly": {
-            "enabled": false,
-            "displayStyle": "text",
-            "showPace": false
-          },
-          "version": {
-            "enabled": false
-          },
-          "tmux": {
-            "enabled": false
-          },
-          "sessionId": {
-            "enabled": false,
-            "showIdLabel": true
-          },
-          "metrics": {
-            "enabled": false,
-            "showResponseTime": true,
-            "showLastResponseTime": true,
-            "showDuration": true,
-            "showMessageCount": true,
-            "showLinesAdded": true,
-            "showLinesRemoved": true
-          },
-          "env": {
-            "enabled": false,
-            "variable": ""
-          },
-          "agent": {
-            "enabled": false,
-            "showLabel": false
-          },
-          "cacheTimer": {
-            "enabled": false,
-            "displayMode": "elapsed"
-          },
-          "outputStyle": {
-            "enabled": false,
-            "showLabel": false,
-            "hideDefault": false
-          }
-        }
-      },
-      {
-        "segments": {
-          "model": {
             "enabled": true
           },
           "thinking": {
-            "enabled": true,
+            "enabled": false,
             "showEnabled": false,
             "showEffort": true
           },
@@ -113,27 +30,6 @@
             "displayStyle": "text",
             "autocompactBuffer": 33000,
             "percentageMode": "remaining"
-          },
-          "weekly": {
-            "enabled": true,
-            "displayStyle": "text",
-            "showPace": false
-          },
-          "directory": {
-            "enabled": false,
-            "style": "basename"
-          },
-          "git": {
-            "enabled": false,
-            "showSha": false,
-            "showAheadBehind": true,
-            "showWorkingTree": false,
-            "showOperation": false,
-            "showTag": false,
-            "showTimeSinceCommit": false,
-            "showStashCount": false,
-            "showUpstream": false,
-            "showRepoName": false
           },
           "session": {
             "enabled": false,
@@ -153,8 +49,13 @@
           },
           "block": {
             "enabled": false,
-            "type": "cost",
+            "type": "tokens",
             "burnType": "cost",
+            "displayStyle": "text",
+            "showPace": false
+          },
+          "weekly": {
+            "enabled": false,
             "displayStyle": "text",
             "showPace": false
           },
@@ -197,7 +98,7 @@
         }
       }
     ],
-    "showIcons": true
+    "showIcons": false
   },
   "budget": {
     "session": {
