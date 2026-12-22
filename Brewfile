@@ -21,7 +21,6 @@ brew "lazygit"
 
 # Everyday tools
 brew "glow"
-brew "worktrunk"
 
 # Terminal font (dot_config/ghostty/config)
 cask "font-jetbrains-mono-nerd-font"

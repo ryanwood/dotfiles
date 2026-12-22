@@ -1,9 +1,105 @@
 #!/bin/sh
-# Sets only Claude Code's status line. The rest of ~/.claude/settings.json
-# is per-machine and private, so chezmoi passes it through untouched.
-# The status line itself is claude-powerline, configured in
+# Merges the Claude Code settings every machine shares into
+# ~/.claude/settings.json and leaves the rest of the file alone. Claude Code
+# writes that file itself (/config, plugin installs, "don't ask again"), so
+# chezmoi can't own it whole without a conflict on every apply.
+#
+# A key set here wins over the machine's own value on every apply. The
+# permission lists are added to the machine's, so dropping an entry here
+# doesn't take it off machines that already have it: remove it there by hand.
+#
+# This repo is public: nothing machine-specific (home paths, hook scripts)
+# or private goes in the block below.
+#
+# The status line is claude-powerline, configured in
 # ~/.config/claude-powerline/config.json and installed by
 # run_onchange_install-claude-powerline.sh.
 current=$(cat)
 [ -n "$current" ] || current='{}'
-printf '%s\n' "$current" | jq '.statusLine = {"type": "command", "command": "claude-powerline"}'
+shared=$(cat <<'JSON'
+{
+  "statusLine": {
+    "type": "command",
+    "command": "claude-powerline"
+  },
+  "enabledPlugins": {
+    "workflow@ryanwood": true,
+    "superpowers@claude-plugins-official": false,
+    "rails-upgrade@ombulabs-ai": false,
+    "rails-load-defaults@ombulabs-ai": false,
+    "dual-boot@ombulabs-ai": false,
+    "upgrade-cleanup@ombulabs-ai": false
+  },
+  "extraKnownMarketplaces": {
+    "ryanwood": {
+      "source": { "source": "github", "repo": "ryanwood/claude-workflow" },
+      "autoUpdate": true
+    },
+    "ombulabs-ai": {
+      "source": { "source": "github", "repo": "ombulabs/claude-skills" }
+    }
+  },
+  "modelSettings": {
+    "claude-opus-5-5": { "effortLevel": "medium" }
+  },
+  "tui": "fullscreen",
+  "theme": "dark",
+  "idleCompaction": false,
+  "remoteControlAtStartup": false,
+  "agentPushNotifEnabled": true,
+  "permissions": {
+    "allow": [
+      "Bash(gh pr view *)",
+      "Bash(gh pr list *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(gh pr status*)",
+      "Bash(gh issue view *)",
+      "Bash(gh issue list *)",
+      "Bash(gh run view *)",
+      "Bash(gh run list *)",
+      "Bash(gh project item-list *)",
+      "Bash(gh project field-list *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git diff *)",
+      "Bash(git grep *)",
+      "Bash(git status*)",
+      "Bash(git fetch*)",
+      "Bash(git merge-base *)",
+      "Bash(git ls-tree *)",
+      "Bash(git rev-parse *)",
+      "mcp__appsignal"
+    ],
+    "ask": [
+      "mcp__paper__archive_resources",
+      "mcp__paper__arrange_pages",
+      "mcp__paper__create_artboard",
+      "mcp__paper__create_file",
+      "mcp__paper__create_folder",
+      "mcp__paper__create_page",
+      "mcp__paper__create_tokens",
+      "mcp__paper__delete_nodes",
+      "mcp__paper__duplicate_nodes",
+      "mcp__paper__finish_working_on_nodes",
+      "mcp__paper__move_nodes",
+      "mcp__paper__move_resources",
+      "mcp__paper__rename_nodes",
+      "mcp__paper__rename_resource",
+      "mcp__paper__set_comment_thread_status",
+      "mcp__paper__set_text_content",
+      "mcp__paper__set_tokens",
+      "mcp__paper__unarchive_resources",
+      "mcp__paper__update_pages",
+      "mcp__paper__update_styles",
+      "mcp__paper__write_html"
+    ]
+  }
+}
+JSON
+)
+printf '%s\n' "$current" | jq --argjson shared "$shared" '
+  . * ($shared | del(.permissions))
+  | .permissions.allow = ((.permissions.allow // []) + $shared.permissions.allow | unique)
+  | .permissions.ask = ((.permissions.ask // []) + $shared.permissions.ask | unique)
+'

@@ -1,0 +1,6 @@
+# Retired tools: chezmoi apply deletes these on every machine.
+# herdr and worktrunk, replaced by Paseo (2026-12).
+.config/herdr
+.config/worktrunk
+.config/fish/functions/wt.fish
+.config/fish/completions/wt.fish

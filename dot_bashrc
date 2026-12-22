@@ -2,8 +2,7 @@
 # see /usr/share/doc/bash/examples/startup-files (in the package bash-doc)
 # for examples
 
-# Non-interactive shells too (commands run over ssh, e.g. the herdr server the
-# remote client starts, and the plugin commands it runs): user binaries and
+# Non-interactive shells too (commands run over ssh): user binaries and
 # mise-managed tools. Interactive shells also get `mise activate` below.
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
 

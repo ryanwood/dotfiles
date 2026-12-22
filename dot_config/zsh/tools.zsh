@@ -13,13 +13,6 @@ if _have fzf; then
   unset _fzf_init
 fi
 
-# worktrunk: loaded on first use, same idea as the fish function
-wt() {
-  unfunction wt
-  eval "$(command wt config shell init zsh)"
-  wt "$@"
-}
-
 # --- prompt ------------------------------------------------------------------
 # Themes live in ~/.config/starship/*.toml. Switch live with `starship_theme dev`,
 # or start a shell with STARSHIP_THEME=dev zsh. Run it with no argument to list them.
