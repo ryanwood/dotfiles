@@ -13,7 +13,7 @@
 # out from $HOME on each machine, since Paseo runs it without a shell.
 providers='{
   "claude": {
-    "shownModels": ["claude-opus-5-5", "claude-sonnet-5-5"],
+    "shownModels": ["claude-opus-5-6", "claude-sonnet-5-6"],
     "enabled": true
   },
   "claude-superpowers": {
@@ -28,7 +28,7 @@ profiles='[
     "id": "agent_profile_think",
     "name": "Think",
     "provider": "claude",
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "modeId": "auto",
     "thinkingOptionId": "medium",
     "notes": "Use where the session'\''s own model has to judge: a session that starts by brainstorming (a slice from its issue to its PR included), debugs or digs deep; investigations, audits and root-cause analysis; second opinions (advisor, committee); a `/code-review high <PR>` asked for on its own; and anything that reads production data or query plans."
@@ -37,7 +37,7 @@ profiles='[
     "id": "agent_profile_do",
     "name": "Do",
     "provider": "claude",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "modeId": "auto",
     "thinkingOptionId": "medium",
     "notes": "Use for work already decided, where the brief makes the hard decisions: review fixes, rebases, PR description updates, data pulls, or a plan the user approved. Not for brainstorming, reviews, investigations or production data; use Think."
