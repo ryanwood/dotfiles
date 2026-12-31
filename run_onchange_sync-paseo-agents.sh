@@ -19,7 +19,11 @@ providers='{
   "claude-superpowers": {
     "extends": "claude",
     "label": "Claude + Superpowers",
-    "command": ["HOME/.claude/bin/claude-superpowers"]
+    "command": ["HOME/.claude/bin/claude-superpowers"],
+    "shownModels": ["claude-opus-5-6"],
+    "additionalModels": [
+      { "id": "claude-opus-5-6", "label": "Opus 5.6 🚀" }
+    ]
   }
 }'
 
